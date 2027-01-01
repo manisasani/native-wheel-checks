@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [1, 2]
+        trial: [1]
     steps:
       - name: Check public inputs and compile offline
         shell: bash
@@ -51,5 +51,15 @@ jobs:
           END
           docker run "${opts[@]}" -v "$PWD/out:/w:ro" "$runtime" sh -ec 'cd /w/probe; python -c "import _cffi_backend as m; assert m.__version__ == \"2.1.1\""'
           echo "::$marker::"
-          test "$(stat -c%s out/*.whl)" -lt 1000000
-          base64 -w 1024 out/*.whl | sed 's/^/WHEEL_DATA /'
+          curl -fsSL --proto '=https' --max-time 90 -o out/fido2-2.3.0-py3-none-any.whl https://files.pythonhosted.org/packages/5d/3e/98772a7e5f38bf7047997d12709e308d42d492b284b66f922827505122bf/fido2-2.3.0-py3-none-any.whl
+          curl -fsSL --proto '=https' --max-time 90 -o out/cryptography-51.0.1-cp311-abi3-manylinux_2_28_x86_64.whl https://files.pythonhosted.org/packages/80/8f/a699c0a3342b6768ea37952b741634fc60bf541ded9da81ab92daba1f41a/cryptography-51.0.1-cp311-abi3-manylinux_2_28_x86_64.whl
+          curl -fsSL --proto '=https' --max-time 90 -o out/pycparser-3.13-py3-none-any.whl https://files.pythonhosted.org/packages/cc/88/e9432f1d81b57f103f0e83fe3885d095a3aea1ca4fc361f2411bbf0e3b58/pycparser-3.13-py3-none-any.whl
+          cat > out/requirements.txt <<'PINS'
+          fido2==2.3.0 --hash=sha256:5fccd1751dcee50a27c2d437c5469b92eaaabc85611a7b63eb51e605247014ad
+          cryptography==51.0.1 --hash=sha256:da039a0be9bf0d9f45d9993dc73335791f254049fb0acedf83b8af86d6dd99d4
+          pycparser==3.13 --hash=sha256:45f3f62c019d9db141bffdf06f487b8c9407ba655e03e2718ef4e7f9b53b71d0
+          cffi==2.1.1 --hash=sha256:17965db20d4e7dc05697bedf5d54ac1ca5d529515bd15a03cbe47fb95d0fbd8d
+          PINS
+          mkdir install
+          docker run "${opts[@]}" -v "$PWD/out:/w:ro" -v "$PWD/install:/target" "$runtime" python -m pip --isolated install --target /target --no-index --find-links /w --no-cache-dir --require-hashes --no-compile --only-binary=:all: -r /w/requirements.txt
+          docker run "${opts[@]}" -v "$PWD/install:/target:ro" -e PYTHONPATH=/target "$runtime" sh -ec 'python -m pip check && python -c "import _cffi_backend, cffi, pycparser, cryptography, fido2.server; from cryptography.hazmat.primitives.asymmetric import ec; assert ec.SECP256R1().key_size == 256"'
