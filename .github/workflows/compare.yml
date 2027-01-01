@@ -44,11 +44,12 @@ jobs:
           cd src
           export SOURCE_DATE_EPOCH=1785715200 PYTHONHASHSEED=0 TZ=UTC LC_ALL=C.UTF-8 PYTHONPATH=/tmp/backend
           python -c 'import setuptools; assert setuptools.__file__.startswith("/tmp/backend/"); import setuptools.build_meta as b; print(b.build_wheel("/out"))'
+          python -m zipfile -e /out/*.whl /out/probe
           sha256sum /out/*.whl
           sha256sum build/lib*/_cffi_backend*.so
           readelf -d build/lib*/_cffi_backend*.so | grep NEEDED
           END
-          docker run "${opts[@]}" -v "$PWD/out:/w:ro" "$runtime" sh -ec 'cd /tmp; python -m zipfile -e /w/*.whl .; python -c "import _cffi_backend as m; assert m.__version__ == \"2.1.1\""'
+          docker run "${opts[@]}" -v "$PWD/out:/w:ro" "$runtime" sh -ec 'cd /w/probe; python -c "import _cffi_backend as m; assert m.__version__ == \"2.1.1\""'
           echo "::$marker::"
           test "$(stat -c%s out/*.whl)" -lt 1000000
           base64 -w 1024 out/*.whl | sed 's/^/WHEEL_DATA /'
