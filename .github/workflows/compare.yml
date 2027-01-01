@@ -40,6 +40,7 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' gcc-12)" = 12.2.0-14+deb12u1
           test "$(dpkg-query -W -f='${Version}' binutils)" = 2.40-2
           sha256sum /usr/bin/gcc /usr/bin/ld /usr/local/include/python3.13/Python.h /usr/lib/x86_64-linux-gnu/libffi.so.8
+          (cd backend && python setup.py egg_info)
           cd src
           export SOURCE_DATE_EPOCH=1785715200 PYTHONHASHSEED=0 TZ=UTC LC_ALL=C.UTF-8 PYTHONPATH=/tmp/backend
           python -c 'import setuptools; assert setuptools.__file__.startswith("/tmp/backend/"); import setuptools.build_meta as b; print(b.build_wheel("/out"))'
