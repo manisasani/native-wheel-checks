@@ -1,0 +1,53 @@
+name: Native wheel comparison
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  build:
+    if: github.event.repository.private == false && github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2]
+    steps:
+      - name: Check public inputs and compile offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          cd "$(mktemp -d)"
+          curl -fsSL --proto '=https' --max-time 90 https://codeload.github.com/python-cffi/cffi/tar.gz/fd33e7700f0ebafe6f30bd5053f13327221b77a2 -o c.tar.gz
+          curl -fsSL --proto '=https' --max-time 90 https://codeload.github.com/pypa/setuptools/tar.gz/3895f9829fc0e51882981773a823a658eb1d1636 -o s.tar.gz
+          echo '3c63006cdf332696a1e16b76e0c6aed38c17208e5de26737459ae6125c091482  c.tar.gz' | sha256sum -c
+          echo '0383116111d683699fdc7cb46cccfe2a43acad0970b02bad483f8c982cf18e1e  s.tar.gz' | sha256sum -c
+          build=python@sha256:639364d4a5f8ea3f1385367ce81264561e3c007813f5a4f637a5ff6387341571
+          runtime=python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f
+          docker pull "$build"
+          docker pull "$runtime"
+          mkdir out
+          opts=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --pids-limit 128 --memory 2g --tmpfs /tmp:rw,nosuid,nodev,size=512m -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1)
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
+          docker run -i "${opts[@]}" -v "$PWD:/inputs:ro" -v "$PWD/out:/out" "$build" bash -seu <<'END'
+          cd /tmp
+          mkdir src backend
+          tar xzf /inputs/c.tar.gz --strip-components=1 -C src
+          tar xzf /inputs/s.tar.gz --strip-components=1 -C backend
+          test "$(python -V)" = "Python 3.13.18"
+          test "$(dpkg-query -W -f='${Version}' libffi-dev)" = 3.4.4-1
+          test "$(dpkg-query -W -f='${Version}' gcc-12)" = 12.2.0-14+deb12u1
+          test "$(dpkg-query -W -f='${Version}' binutils)" = 2.40-2
+          sha256sum /usr/bin/gcc /usr/bin/ld /usr/local/include/python3.13/Python.h /usr/lib/x86_64-linux-gnu/libffi.so.8
+          cd src
+          export SOURCE_DATE_EPOCH=1785715200 PYTHONHASHSEED=0 TZ=UTC LC_ALL=C.UTF-8 PYTHONPATH=/tmp/backend
+          python -c 'import setuptools; assert setuptools.__file__.startswith("/tmp/backend/"); import setuptools.build_meta as b; print(b.build_wheel("/out"))'
+          sha256sum /out/*.whl
+          sha256sum build/lib*/_cffi_backend*.so
+          readelf -d build/lib*/_cffi_backend*.so | grep NEEDED
+          END
+          docker run "${opts[@]}" -v "$PWD/out:/w:ro" "$runtime" sh -ec 'cd /tmp; python -m zipfile -e /w/*.whl .; python -c "import _cffi_backend as m; assert m.__version__ == \"2.1.1\""'
+          echo "::$marker::"
+          test "$(stat -c%s out/*.whl)" -lt 1000000
+          base64 -w 1024 out/*.whl | sed 's/^/WHEEL_DATA /'
